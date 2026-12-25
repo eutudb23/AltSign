@@ -271,6 +271,7 @@ private extension ALTAppleAPI
     {
         let clientDictionary = [
             "bootstrap": "true",
+            "capp": "Xcode",
             "icscrec": "true",
             "pbe": "false",
             "prkgen": "true",
@@ -586,6 +587,8 @@ private extension ALTAppleAPI
                 "Accept": "text/x-xml-plist",
                 "X-Xcode-Version": "27.0 (27A5218g)",
                 "X-Apple-App-Info": "com.apple.gs.xcode.auth",
+                "X-Apple-Client-App-Name": "Xcode",
+                "X-Apple-I-Client-Bundle-Id": "com.apple.dt.Xcode",
                 "Connection": "close",
                 "User-Agent": self.userAgent
             ]
@@ -660,6 +663,7 @@ private extension ALTAppleAPI
             "Content-Type": "text/x-xml-plist",
             "User-Agent": self.userAgent,
             "X-Apple-App-Info": "com.apple.gs.xcode.auth",
+            "X-Apple-Client-App-Name": "Xcode",
             "X-Apple-Identity-Token": encodedIdentityToken,
             "X-Apple-I-MD-M": anisetteData.machineID,
             "X-Apple-I-MD": anisetteData.oneTimePassword,
