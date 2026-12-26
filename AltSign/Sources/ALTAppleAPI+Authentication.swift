@@ -44,7 +44,7 @@ public extension ALTAppleAPIError
             
             if statusCode == 503
             {
-                userInfo[NSLocalizedRecoverySuggestionErrorKey] = NSLocalizedString("This is most likely a problem on Apple's end, or you may have been rate limited. Please wait and try again later.", comment: "")
+                userInfo[NSLocalizedRecoverySuggestionErrorKey] = NSLocalizedString("Apple returned HTTP 503 during sign-in. This response does not identify the cause; client compatibility, a temporary service error, or rate limiting may be involved.", comment: "")
             }
             else if statusCode >= 300
             {
@@ -148,6 +148,7 @@ public extension ALTAppleAPI
                             
                                 func signInAgain()
                                 {
+                                    NSLog("[AltSign] Two-factor verification succeeded; restarting sign-in with refreshed anisette.")
                                     self.refreshAnisetteData(anisetteData) { (result) in
                                         switch result
                                         {
@@ -569,6 +570,9 @@ private extension ALTAppleAPI
     {
         do
         {
+            // Log only a fixed operation label and numeric response status, never request bodies, tokens, or account details.
+            let operation = requestParameters["o"] as? String ?? "unknown"
+            let stage = ["init", "complete", "apptokens"].contains(operation) ? operation : "unknown"
             let requestURL = URL(string: "https://gsa.apple.com/grandslam/GsService2")!
             
             let parameters = [
@@ -597,14 +601,18 @@ private extension ALTAppleAPI
                 do
                 {
                     let (data, httpResponse) = try result.get()
+                    NSLog("[AltSign] GSA stage=%@ HTTP=%ld", stage, httpResponse.statusCode)
                     
                     // GSA answers rejected clients with an HTML error page (e.g. 503), which would otherwise surface as a plist parsing error.
-                    guard (200 ..< 300).contains(httpResponse.statusCode) else { throw ALTAppleAPIError.unknown(statusCode: httpResponse.statusCode) }
+                    guard (200 ..< 300).contains(httpResponse.statusCode) else {
+                        throw ALTAppleAPIError.unknown(statusCode: httpResponse.statusCode, userInfo: ["AuthenticationStage": stage])
+                    }
                     
                     guard let responseDictionary = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
                           let dictionary = responseDictionary["Response"] as? [String: Any],
                           let status = dictionary["Status"] as? [String: Any]
                     else { throw URLError(.badServerResponse) }
+                    NSLog("[AltSign] GSA stage=%@ ec=%ld hsc=%ld", stage, status["ec"] as? Int ?? 0, status["hsc"] as? Int ?? 0)
                                         
                     // hsc 434 is a protocol resync, handled once by the original init.
                     if status["hsc"] as? Int == 434 { return completionHandler(.success(dictionary)) }
