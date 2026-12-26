@@ -608,7 +608,21 @@ private extension ALTAppleAPI
                     
                     // GSA answers rejected clients with an HTML error page (e.g. 503), which would otherwise surface as a plist parsing error.
                     guard (200 ..< 300).contains(httpResponse.statusCode) else {
-                        throw ALTAppleAPIError.unknown(statusCode: httpResponse.statusCode, userInfo: ["AuthenticationStage": stage])
+                        // Preserve diagnostic metadata without exposing request/response bodies or authentication material.
+                        var diagnosticInfo: [String: Any] = ["AuthenticationStage": stage,
+                                                             "ResponseContentType": httpResponse.mimeType ?? "unknown",
+                                                             "ResponseBytes": data.count]
+                        if let serverDate = httpResponse.value(forHTTPHeaderField: "Date")
+                        {
+                            diagnosticInfo["ServerDate"] = serverDate
+                        }
+                        if let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                           let response = plist["Response"] as? [String: Any], let status = response["Status"] as? [String: Any]
+                        {
+                            diagnosticInfo["AppleProtocolErrorCode"] = status["ec"] as? Int
+                            diagnosticInfo["AppleProtocolStatus"] = status["hsc"] as? Int
+                        }
+                        throw ALTAppleAPIError.unknown(statusCode: httpResponse.statusCode, userInfo: diagnosticInfo)
                     }
                     
                     guard let responseDictionary = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
