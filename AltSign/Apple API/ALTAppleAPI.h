@@ -56,6 +56,10 @@ NS_SWIFT_NAME(registerDevice(name:identifier:type:team:session:completionHandler
 - (void)fetchCertificatesForTeam:(ALTTeam *)team session:(ALTAppleAPISession *)session
                completionHandler:(void (^)(NSArray<ALTCertificate *> *_Nullable certificates, NSError *_Nullable error))completionHandler;
 
+- (void)fetchAppleDevelopmentCertificatesForTeam:(ALTTeam *)team session:(ALTAppleAPISession *)session
+               completionHandler:(void (^)(NSArray<ALTCertificate *> *_Nullable certificates, NSError *_Nullable error))completionHandler
+NS_SWIFT_NAME(fetchAppleDevelopmentCertificates(for:session:completionHandler:));
+
 - (void)addCertificateWithMachineName:(NSString *)name toTeam:(ALTTeam *)team session:(ALTAppleAPISession *)session
                     completionHandler:(void (^)(ALTCertificate *_Nullable certificate, NSError *_Nullable error))completionHandler
 NS_SWIFT_NAME(addCertificate(machineName:to:session:completionHandler:));

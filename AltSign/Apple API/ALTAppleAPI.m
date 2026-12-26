@@ -212,10 +212,20 @@ NS_ASSUME_NONNULL_END
 
 - (void)fetchCertificatesForTeam:(ALTTeam *)team session:(ALTAppleAPISession *)session completionHandler:(void (^)(NSArray<ALTCertificate *> * _Nullable, NSError * _Nullable))completionHandler
 {
+    [self fetchCertificatesForTeam:team session:session type:@"IOS_DEVELOPMENT" completionHandler:completionHandler];
+}
+
+- (void)fetchAppleDevelopmentCertificatesForTeam:(ALTTeam *)team session:(ALTAppleAPISession *)session completionHandler:(void (^)(NSArray<ALTCertificate *> * _Nullable, NSError * _Nullable))completionHandler
+{
+    [self fetchCertificatesForTeam:team session:session type:@"DEVELOPMENT" completionHandler:completionHandler];
+}
+
+- (void)fetchCertificatesForTeam:(ALTTeam *)team session:(ALTAppleAPISession *)session type:(NSString *)type completionHandler:(void (^)(NSArray<ALTCertificate *> * _Nullable, NSError * _Nullable))completionHandler
+{
     NSURL *URL = [NSURL URLWithString:@"certificates" relativeToURL:self.servicesBaseURL];
     NSURLRequest *request = [NSURLRequest requestWithURL:URL];
     
-    [self sendServicesRequest:request additionalParameters:@{@"filter[certificateType]": @"IOS_DEVELOPMENT"} session:session team:team completionHandler:^(NSDictionary *responseDictionary, NSError *requestError) {
+    [self sendServicesRequest:request additionalParameters:@{@"filter[certificateType]": type} session:session team:team completionHandler:^(NSDictionary *responseDictionary, NSError *requestError) {
         if (responseDictionary == nil)
         {
             completionHandler(nil, requestError);
