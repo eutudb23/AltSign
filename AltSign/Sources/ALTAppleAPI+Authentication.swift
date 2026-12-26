@@ -548,6 +548,7 @@ private extension ALTAppleAPI
         let dataTask = session.dataTask(with: request) { (data, response, error) in
             do
             {
+                if let error = error { throw error }
                 guard let data = data, let httpResponse = response as? HTTPURLResponse else { throw error ?? ALTAppleAPIError.unknown() }
                 
                 #if LOG_GSA
@@ -600,65 +601,77 @@ private extension ALTAppleAPI
             request.httpBody = bodyData
             httpHeaders.forEach { request.addValue($0.value, forHTTPHeaderField: $0.key) }
             
-            self.sendGSARequest(request) { (result) in
-                do
-                {
-                    let (data, httpResponse) = try result.get()
-                    NSLog("[AltSign] GSA stage=%@ HTTP=%ld", stage, httpResponse.statusCode)
-                    
-                    // GSA answers rejected clients with an HTML error page (e.g. 503), which would otherwise surface as a plist parsing error.
-                    guard (200 ..< 300).contains(httpResponse.statusCode) else {
-                        // Preserve diagnostic metadata without exposing request/response bodies or authentication material.
-                        var diagnosticInfo: [String: Any] = ["AuthenticationStage": stage,
-                                                             "ResponseContentType": httpResponse.mimeType ?? "unknown",
-                                                             "ResponseBytes": data.count]
-                        if let serverDate = httpResponse.value(forHTTPHeaderField: "Date")
-                        {
-                            diagnosticInfo["ServerDate"] = serverDate
-                        }
-                        if let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-                           let response = plist["Response"] as? [String: Any], let status = response["Status"] as? [String: Any]
-                        {
-                            diagnosticInfo["AppleProtocolErrorCode"] = status["ec"] as? Int
-                            diagnosticInfo["AppleProtocolStatus"] = status["hsc"] as? Int
-                        }
-                        throw ALTAppleAPIError.unknown(statusCode: httpResponse.statusCode, userInfo: diagnosticInfo)
-                    }
-                    
-                    guard let responseDictionary = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-                          let dictionary = responseDictionary["Response"] as? [String: Any],
-                          let status = dictionary["Status"] as? [String: Any]
-                    else { throw URLError(.badServerResponse) }
-                    NSLog("[AltSign] GSA stage=%@ ec=%ld hsc=%ld", stage, status["ec"] as? Int ?? 0, status["hsc"] as? Int ?? 0)
-                                        
-                    // hsc 434 is a protocol resync, handled once by the original init.
-                    if status["hsc"] as? Int == 434 { return completionHandler(.success(dictionary)) }
-                    let errorCode = status["ec"] as? Int ?? 0
-                    guard errorCode != 0 else { return completionHandler(.success(dictionary)) }
-                    
-                    switch errorCode
-                    {
-                    case -20101, -22406: throw ALTAppleAPIError(.incorrectCredentials)
-                    case -22421: throw ALTAppleAPIError(.invalidAnisetteData)
-                    default:
-                        guard let errorDescription = status["em"] as? String else { throw ALTAppleAPIError.unknown() }
-                        
-                        let localizedDescription = errorDescription + " (\(errorCode))"
-                        throw NSError(domain: ALTUnderlyingAppleAPIErrorDomain, code: errorCode, userInfo: [NSLocalizedDescriptionKey: localizedDescription])
-                    }
-                }
-                catch
-                {
-                    completionHandler(.failure(error))
-                }
-            }
+            self.sendGrandSlamRequest(request, stage: stage, attempt: 1, deadline: ProcessInfo.processInfo.systemUptime + 20, completionHandler: completionHandler)
         }
         catch
         {
             completionHandler(.failure(error))
         }
     }
-    
+
+    // Adapted from AltSign #53. Only retry an HTML 503 on complete, never a
+    // verification submission, a structured Apple result, or a transport error.
+    func sendGrandSlamRequest(_ request: URLRequest, stage: String, attempt: Int, deadline: TimeInterval,
+                              completionHandler: @escaping (Result<[String: Any], Error>) -> Void)
+    {
+        let remaining = deadline - ProcessInfo.processInfo.systemUptime
+        guard remaining > 0 else { return completionHandler(.failure(URLError(.timedOut))) }
+        var timedRequest = request
+        if stage == "complete" { timedRequest.timeoutInterval = remaining }
+        self.sendGSARequest(timedRequest) { result in
+            do
+            {
+                let (data, httpResponse) = try result.get()
+                let code = httpResponse.statusCode
+                NSLog("[AltSign] GSA stage=%@ attempt=%ld HTTP=%ld", stage, attempt, code)
+                let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+                let response = plist?["Response"] as? [String: Any]
+                let appleStatus = response?["Status"] as? [String: Any]
+
+                guard let dictionary = response, let status = appleStatus else {
+                    guard !(200 ..< 300).contains(code) else { throw URLError(.badServerResponse) }
+                    let delay: TimeInterval = attempt == 1 ? 1 : 2
+                    if stage == "complete", code == 503, httpResponse.mimeType == "text/html",
+                       plist == nil, httpResponse.value(forHTTPHeaderField: "Retry-After") == nil,
+                       attempt < 3, ProcessInfo.processInfo.systemUptime + delay < deadline
+                    {
+                        DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+                            self.sendGrandSlamRequest(request, stage: stage, attempt: attempt + 1,
+                                                      deadline: deadline, completionHandler: completionHandler)
+                        }
+                        return
+                    }
+                    var info: [String: Any] = ["AuthenticationStage": stage, "RequestAttempts": attempt,
+                                               "ResponseContentType": httpResponse.mimeType ?? "unknown",
+                                               "ResponseBytes": data.count]
+                    info["ServerDate"] = httpResponse.value(forHTTPHeaderField: "Date")
+                    throw ALTAppleAPIError.unknown(statusCode: code, userInfo: info)
+                }
+                NSLog("[AltSign] GSA stage=%@ ec=%ld hsc=%ld", stage, status["ec"] as? Int ?? 0, status["hsc"] as? Int ?? 0)
+
+                // hsc 434 is a protocol resync, handled once by the original init.
+                if status["hsc"] as? Int == 434 { return completionHandler(.success(dictionary)) }
+                let errorCode = status["ec"] as? Int ?? 0
+                guard errorCode != 0 else { return completionHandler(.success(dictionary)) }
+
+                switch errorCode
+                {
+                case -20101, -22406: throw ALTAppleAPIError(.incorrectCredentials)
+                case -22421: throw ALTAppleAPIError(.invalidAnisetteData)
+                default:
+                    guard let errorDescription = status["em"] as? String else { throw ALTAppleAPIError.unknown() }
+
+                    let localizedDescription = errorDescription + " (\(errorCode))"
+                    throw NSError(domain: ALTUnderlyingAppleAPIErrorDomain, code: errorCode, userInfo: [NSLocalizedDescriptionKey: localizedDescription])
+                }
+            }
+            catch
+            {
+                completionHandler(.failure(error))
+            }
+        }
+    }
+
     func makeTwoFactorCodeRequest(url: URL,
                                   dsid: String,
                                   idmsToken: String,
